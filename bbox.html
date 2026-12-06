@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>選択ハイライトの描画単位プローブ</title>
+<style>
+  :root { --on: #4da3ff; }
+  html, body { margin: 0; background: #0d0d0f; color: #eee; font-family: system-ui, sans-serif; }
+  body { padding: 16px; -webkit-tap-highlight-color: transparent; }
+  h1 { font-size: 17px; margin: 0 0 8px; }
+  p { font-size: 12px; color: #aaa; line-height: 1.6; }
+  #trigger {
+    padding: 14px; text-align: center; border: 1px dashed #6a7f9c;
+    border-radius: 8px; background: #16202b; color: #cfe3ff;
+    -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+  }
+  button { font: inherit; font-size: 14px; padding: 9px 12px; margin: 12px 6px 0 0;
+    background: #2b2b31; color: #fff; border: 1px solid #555; border-radius: 6px; }
+  button.active { background: #6b3fa0; border-color: #b07bff; }
+  #stage { position: relative; width: 240px; height: 240px; margin: 16px 0; background: #222; overflow: hidden; }
+  .px {
+    position: absolute; left: 0; top: 0; width: 40px; height: 40px;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+    font-size: 40px; line-height: 1; white-space: pre;
+    user-select: text; -webkit-user-select: text;
+  }
+  .px::selection { background-color: var(--on); color: transparent; }
+  .px.c0::selection { background-color: #ff5fa2; }
+  .px.c1::selection { background-color: #ffb84d; }
+  .px.c2::selection { background-color: #66e0c8; }
+  .px.c3::selection { background-color: #a97bff; }
+  #log { font: 12px/1.6 ui-monospace, monospace; color: #9fd0ff; }
+</style>
+</head>
+<body>
+<h1>選択ハイライトの描画単位プローブ</h1>
+<p>
+  四隅の4つの文字を選択したとき、<strong>4つの箱</strong>が出るか<strong>1つの大きな箱</strong>になるかを見る。<br>
+  まず下を長押しして選択を有効化してから、「同色」「別色」を押す。
+</p>
+<div id="trigger">ここを長押しして選択を有効化</div>
+<button id="same" class="active">同色（青）</button>
+<button id="diff">別色（4色）</button>
+<div id="stage"></div>
+<pre id="log">長押し待ち</pre>
+
+<script>
+const stage = document.getElementById('stage');
+const trigger = document.getElementById('trigger');
+const log = document.getElementById('log');
+const spans = [];
+const pos = [[0,0],[200,0],[0,200],[200,200]];
+for (let i = 0; i < 4; i++) {
+  const s = document.createElement('span');
+  s.className = 'px';
+  s.textContent = '\u3000';
+  s.style.left = pos[i][0] + 'px';
+  s.style.top = pos[i][1] + 'px';
+  stage.appendChild(s);
+  spans.push(s);
+}
+
+function select() {
+  const first = spans[0].firstChild;
+  const last = spans[3].firstChild;
+  const r = document.createRange();
+  r.setStart(first, 0);
+  r.setEnd(last, last.length);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+  report();
+}
+
+function report() {
+  const sel = window.getSelection();
+  const rects = sel.rangeCount ? Array.from(sel.getRangeAt(0).getClientRects()) : [];
+  log.textContent = [
+    'rangeCount: ' + sel.rangeCount,
+    'chars: ' + sel.toString().length,
+    'getClientRects(): ' + rects.length,
+    rects.slice(0, 6).map(r => `  ${Math.round(r.x)},${Math.round(r.y)} ${Math.round(r.width)}x${Math.round(r.height)}`).join('\n')
+  ].join('\n');
+}
+
+document.addEventListener('selectionchange', () => {
+  const sel = window.getSelection();
+  if (sel.type === 'Range' && sel.anchorNode && trigger.contains(sel.anchorNode)) {
+    setTimeout(select, 200);
+  }
+  report();
+});
+
+document.getElementById('same').addEventListener('click', e => {
+  spans.forEach(s => s.classList.remove('c0', 'c1', 'c2', 'c3'));
+  document.getElementById('same').classList.add('active');
+  document.getElementById('diff').classList.remove('active');
+  select();
+});
+document.getElementById('diff').addEventListener('click', e => {
+  spans.forEach((s, i) => s.classList.add('c' + i));
+  document.getElementById('diff').classList.add('active');
+  document.getElementById('same').classList.remove('active');
+  select();
+});
+</script>
+</body>
+</html>

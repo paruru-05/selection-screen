@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>セレクション・スクリーン / DOM移動版</title>
+<style>
+  :root { --cw: 20px; --ch: 16px; --on: #4da3ff; --bg: #0d0d0f; }
+  html, body { margin: 0; background: var(--bg); color: #eee; font-family: system-ui, sans-serif; }
+  body { padding: 16px; -webkit-tap-highlight-color: transparent; overflow-x: hidden; }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .lead { font-size: 12px; color: #999; line-height: 1.6; margin: 0 0 12px; }
+  #trigger {
+    display: block; width: 100%; box-sizing: border-box;
+    padding: 14px; margin: 0 0 12px; text-align: center;
+    border: 1px dashed #6a7f9c; border-radius: 8px;
+    background: #16202b; color: #cfe3ff; font-size: 15px;
+    -webkit-user-select: text; user-select: text;
+    -webkit-touch-callout: default;
+  }
+  #trigger.ready { border-style: solid; border-color: #4da3ff; color: #fff; }
+  button {
+    font: inherit; font-size: 14px; padding: 9px 12px; margin: 0 6px 6px 0;
+    background: #2b2b31; color: #fff; border: 1px solid #555;
+    border-radius: 6px; cursor: pointer;
+  }
+  button.primary { background: #2b6fcb; border-color: #5aa0ff; font-weight: 700; }
+  button.active { background: #6b3fa0; border-color: #b07bff; }
+  #stage {
+    position: relative;
+    width: calc(24 * var(--cw));
+    height: calc(14 * var(--ch));
+    margin: 14px auto 8px;
+    background: #1e1e22;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .px {
+    position: absolute; left: -100px; top: -100px;
+    width: var(--cw); height: var(--ch);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+    font-size: var(--ch); line-height: 1; white-space: pre;
+    user-select: text; -webkit-user-select: text;
+  }
+  .px::selection { background-color: var(--on); color: transparent; }
+  .px.col1::selection { background-color: #ff5fa2; }
+  .px.col2::selection { background-color: #ffb84d; }
+  .px.col3::selection { background-color: #66e0c8; }
+  #hud {
+    font: 11px/1.5 ui-monospace, monospace; color: #7d7d88;
+    display: flex; flex-wrap: wrap; gap: 4px 14px;
+    border-top: 1px solid #333; padding-top: 8px;
+  }
+  #hud b { color: #9fd0ff; font-weight: 400; }
+  #warn { color: #ff9b6b; font-size: 12px; min-height: 18px; }
+  .dims { font-size: 11px; color: #888; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>セレクション・スクリーン / DOM移動版</h1>
+  <p class="lead">
+    選択範囲は固定。光らない文字をステージ外へ動かして消す。<br>
+    opacity は一切触らないので、選択ハイライトの点滅を回避できる。
+  </p>
+
+  <div id="trigger">ここを長押しして選択を有効化</div>
+
+  <button id="start" class="primary">選択して再生</button>
+  <button id="rearm">再選択</button>
+  <button id="colorBtn">カラー OFF</button>
+
+  <div>
+    <button class="pat active" data-pat="checker">チェッカー</button>
+    <button class="pat" data-pat="bounce">バウンス</button>
+    <button class="pat" data-pat="wave">波</button>
+    <button class="pat" data-pat="sphere">球（ディザ）</button>
+    <button class="pat" data-pat="anime">アニメ</button>
+  </div>
+
+  <div id="stage"></div>
+  <div id="warn"></div>
+  <div id="hud">
+    <span>fps <b id="fps">--</b></span>
+    <span>ranges <b id="ranges">0</b></span>
+    <span>chars <b id="chars">0</b></span>
+    <span>cells <b id="pixels">0</b></span>
+    <span>ios <b id="ios">-</b></span>
+    <span>長押し <b id="press">-</b></span>
+  </div>
+  <p class="dims">セル <span id="dims"></span> / <a href="index.html">opacity版はこちら</a></p>
+</div>
+
+<script>
+const COLS = 24, ROWS = 14;
+const BAYER = [
+  [ 0,  8,  2, 10],
+  [12,  4, 14,  6],
+  [ 3, 11,  1,  9],
+  [15,  7, 13,  5]
+];
+const FONT = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif';
+
+const stage = document.getElementById('stage');
+const trigger = document.getElementById('trigger');
+const warn = document.getElementById('warn');
+const spans = [];
+let bits = new Uint8Array(COLS * ROWS);
+let pattern = 'checker';
+let colorMode = false;
+let cw = 20, ch = 16;
+
+const IS_IOS = /^((?!Chrome|Firefox|Android|Samsung).)*AppleWebKit/i.test(navigator.userAgent)
+  && navigator.maxTouchPoints > 1;
+let assistantReady = false;
+document.getElementById('ios').textContent = IS_IOS ? 'yes' : 'no';
+document.getElementById('press').textContent = IS_IOS ? '待ち' : 'n/a';
+
+function fit() {
+  const avail = Math.min(window.innerWidth - 32, 680);
+  ch = Math.max(8, Math.min(20, Math.floor(avail / (COLS * 1.35))));
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${ch}px ${FONT}`;
+  // 選択ハイライトは文字幅 + 直後の空白幅ぶん描かれるので、ピッチをそれに合わせる
+  cw = ctx.measureText('\u3000').width + ctx.measureText(' ').width;
+  stage.style.setProperty('--cw', cw + 'px');
+  stage.style.setProperty('--ch', ch + 'px');
+  document.getElementById('dims').textContent = `${cw.toFixed(1)} x ${ch}px (${COLS}x${ROWS})`;
+}
+
+function build() {
+  stage.textContent = '';
+  spans.length = 0;
+  const frag = document.createDocumentFragment();
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const s = document.createElement('span');
+      s.className = 'px';
+      s.textContent = '\u3000';
+      frag.appendChild(s);
+      spans.push(s);
+    }
+  }
+  stage.appendChild(frag);
+  fit();
+}
+
+function applyRange() {
+  const first = spans[0].firstChild;
+  const last = spans[spans.length - 1].firstChild;
+  const range = document.createRange();
+  range.setStart(first, 0);
+  range.setEnd(last, last.length);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  updateHud();
+  warn.textContent = '';
+}
+
+function arm() {
+  if (IS_IOS && !assistantReady) {
+    warn.textContent = '先に「ここを長押しして選択を有効化」を長押ししてください。';
+    return;
+  }
+  applyRange();
+}
+
+function updateHud() {
+  const sel = window.getSelection();
+  document.getElementById('ranges').textContent = sel.rangeCount;
+  document.getElementById('chars').textContent = sel.toString().length;
+  document.getElementById('pixels').textContent = spans.length;
+}
+
+document.getElementById('start').addEventListener('click', arm);
+document.getElementById('rearm').addEventListener('click', arm);
+
+document.addEventListener('selectionchange', () => {
+  updateHud();
+  const sel = window.getSelection();
+  if (IS_IOS && !assistantReady && sel.type === 'Range' && sel.anchorNode && trigger.contains(sel.anchorNode)) {
+    assistantReady = true;
+    document.getElementById('press').textContent = 'ok';
+    trigger.classList.add('ready');
+    warn.textContent = '長押しを検出。ピクセル範囲に差し替えます。';
+    setTimeout(applyRange, 200);
+    return;
+  }
+  if (sel.rangeCount === 0) warn.textContent = '選択が消えました。再度長押しするか「再選択」を押してください。';
+});
+
+document.getElementById('colorBtn').addEventListener('click', e => {
+  colorMode = !colorMode;
+  e.target.textContent = 'カラー ' + (colorMode ? 'ON' : 'OFF');
+  e.target.classList.toggle('active', colorMode);
+});
+document.querySelectorAll('.pat').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.pat').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    pattern = b.dataset.pat;
+  });
+});
+window.addEventListener('resize', fit);
+
+// ---------- パターン ----------
+function checker(t) {
+  for (let y = 0; y < ROWS; y++)
+    for (let x = 0; x < COLS; x++)
+      bits[y * COLS + x] = (x + y + ((t * 2) | 0)) % 2;
+}
+function bounce(t) {
+  bits.fill(0);
+  const bx = ((t * 0.22) % 1) * (COLS + 4) - 2;
+  const by = ROWS * 0.45 + Math.sin(t * 3.1) * ROWS * 0.28;
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    const d = Math.hypot(x - bx, y - by);
+    bits[y * COLS + x] = d < 1.8 ? 1 : 0;
+    if (y === ROWS - 2 && Math.abs(x - bx) < 3) bits[y * COLS + x] = 1;
+  }
+}
+function wave(t) {
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    const v = Math.sin(x * 0.4 - t * 3) + Math.sin(y * 0.55 + t * 1.4);
+    bits[y * COLS + x] = (v + Math.sin(t * 2) * 0.6) > 0 ? 1 : 0;
+  }
+}
+function sphere(t) {
+  const cx = COLS / 2 + Math.sin(t * 0.6) * 4;
+  const cy = ROWS / 2 + Math.cos(t * 0.8) * 2;
+  const r = ROWS * 0.44;
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    const dx = (x - cx) / r, dy = (y - cy) / r;
+    const d2 = dx * dx + dy * dy;
+    let v = 0.04 + 0.03 * Math.sin(y * 0.4 + t);
+    if (d2 < 1) {
+      const z = Math.sqrt(1 - d2);
+      v = 0.12 + 0.9 * z * Math.max(0, 0.7 - dx * 0.5 - dy * 0.4) + 0.14 * (1 - z);
+    }
+    bits[y * COLS + x] = v > (BAYER[y % 4][x % 4] + 0.5) / 16 ? 1 : 0;
+  }
+}
+function anime(t) {
+  const bx = ((t * 0.19) % 1) * (COLS + 6) - 3;
+  const by = ROWS * 0.4 + Math.sin(t * 2.6) * ROWS * 0.3;
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    let v = 0.02;
+    if (y >= ROWS - 2) v = 0.55;
+    const sd = Math.hypot(x - (COLS - 6), y - 4);
+    if (sd < 2.8 + Math.sin(t) * 0.5) v = 0.95;
+    if (Math.hypot(x - bx, y - by) < 2) v = 1;
+    const cloudX = (t * 1.2) % (COLS + 8) - 4;
+    if (y === 2 && x > cloudX && x < cloudX + 5) v = 0.8;
+    bits[y * COLS + x] = v > (BAYER[y % 4][x % 4] + 0.5) / 16 ? 1 : 0;
+  }
+}
+const patterns = { checker, bounce, wave, sphere, anime };
+
+// ---------- ループ: DOM の位置だけを動かす ----------
+let last = performance.now(), frames = 0;
+function frame(now) {
+  patterns[pattern](now / 1000);
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i];
+    const x = i % COLS, y = (i / COLS) | 0;
+    if (bits[i]) {
+      s.style.left = (x * cw) + 'px';
+      s.style.top = (y * ch) + 'px';
+    } else {
+      s.style.left = '-100px';
+      s.style.top = '-100px';
+    }
+    if (colorMode) {
+      const c = (x + y) % 4;
+      const cls = 'col' + c;
+      if (!s.classList.contains(cls)) {
+        s.classList.remove('col1', 'col2', 'col3');
+        s.classList.add(cls);
+      }
+    } else {
+      s.classList.remove('col1', 'col2', 'col3');
+    }
+  }
+  frames++;
+  if (now - last >= 500) {
+    document.getElementById('fps').textContent = Math.round(frames * 1000 / (now - last));
+    frames = 0; last = now;
+  }
+  requestAnimationFrame(frame);
+}
+
+build();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

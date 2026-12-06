@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>静止パターン・プローブ</title>
+<style>
+  :root { --cw: 20px; --ch: 16px; --on: #4da3ff; }
+  html, body { margin: 0; background: #0d0d0f; color: #eee; font-family: system-ui, sans-serif; }
+  body { padding: 16px; -webkit-tap-highlight-color: transparent; }
+  h1 { font-size: 17px; margin: 0 0 8px; }
+  p { font-size: 12px; color: #aaa; line-height: 1.6; }
+  #trigger {
+    padding: 14px; text-align: center; border: 1px dashed #6a7f9c;
+    border-radius: 8px; background: #16202b; color: #cfe3ff;
+    -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
+  }
+  button { font: inherit; font-size: 13px; padding: 9px 11px; margin: 12px 5px 0 0;
+    background: #2b2b31; color: #fff; border: 1px solid #555; border-radius: 6px; }
+  button.active { background: #6b3fa0; border-color: #b07bff; }
+  #stage { position: relative; width: calc(12 * var(--cw)); height: calc(8 * var(--ch));
+    margin: 16px 0; background: #222; overflow: hidden; }
+  .px {
+    position: absolute; left: -100px; top: -100px;
+    width: var(--cw); height: var(--ch);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+    font-size: var(--ch); line-height: 1; white-space: pre;
+    user-select: text; -webkit-user-select: text;
+  }
+  .px::selection { background-color: var(--on); color: transparent; }
+  #log { font: 12px/1.6 ui-monospace, monospace; color: #9fd0ff; }
+</style>
+</head>
+<body>
+<h1>静止パターン・プローブ</h1>
+<p>
+  アニメーションなし。模様を1回だけ置いて、iOS が静止した模様を描けるかを見る。<br>
+  まず下を長押し → 自動で「市松」が置かれる。その後ボタンで切り替え。
+</p>
+<div id="trigger">ここを長押しして選択を有効化</div>
+<div>
+  <button class="pat active" data-pat="checker">市松</button>
+  <button class="pat" data-pat="stripe">縞</button>
+  <button class="pat" data-pat="cross">十字</button>
+  <button class="pat" data-pat="all">全部</button>
+  <button class="pat" data-pat="corners">四隅だけ</button>
+</div>
+<div id="stage"></div>
+<pre id="log">長押し待ち</pre>
+
+<script>
+const COLS = 12, ROWS = 8;
+const FONT = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif';
+const stage = document.getElementById('stage');
+const trigger = document.getElementById('trigger');
+const log = document.getElementById('log');
+const spans = [];
+let pattern = 'checker';
+let cw = 24, ch = 20;
+
+const ctx = document.createElement('canvas').getContext('2d');
+ctx.font = `20px ${FONT}`;
+cw = ctx.measureText('\u3000').width + ctx.measureText(' ').width;
+stage.style.setProperty('--cw', cw + 'px');
+stage.style.setProperty('--ch', '20px');
+
+for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+  const s = document.createElement('span');
+  s.className = 'px';
+  s.textContent = '\u3000';
+  stage.appendChild(s);
+  spans.push(s);
+}
+
+function layout() {
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i];
+    const x = i % COLS, y = (i / COLS) | 0;
+    let on = false;
+    if (pattern === 'checker') on = (x + y) % 2 === 0;
+    else if (pattern === 'stripe') on = x % 2 === 0;
+    else if (pattern === 'cross') on = (x === 6 || y === 4);
+    else if (pattern === 'all') on = true;
+    else if (pattern === 'corners') on = (x === 0 || x === COLS - 1) && (y === 0 || y === ROWS - 1);
+    if (on) {
+      s.style.left = (x * cw) + 'px';
+      s.style.top = (y * 20) + 'px';
+    } else {
+      s.style.left = '-100px';
+      s.style.top = '-100px';
+    }
+  }
+  report();
+}
+
+function select() {
+  const first = spans[0].firstChild;
+  const last = spans[spans.length - 1].firstChild;
+  const r = document.createRange();
+  r.setStart(first, 0);
+  r.setEnd(last, last.length);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+  layout();
+}
+
+function report() {
+  const sel = window.getSelection();
+  const rects = sel.rangeCount ? Array.from(sel.getRangeAt(0).getClientRects()) : [];
+  log.textContent = `rangeCount=${sel.rangeCount} chars=${sel.toString().length} rects=${rects.length}`;
+}
+
+document.addEventListener('selectionchange', () => {
+  const sel = window.getSelection();
+  if (sel.type === 'Range' && sel.anchorNode && trigger.contains(sel.anchorNode)) {
+    setTimeout(select, 200);
+  }
+  report();
+});
+
+document.querySelectorAll('.pat').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.pat').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    pattern = b.dataset.pat;
+    layout();
+  });
+});
+</script>
+</body>
+</html>

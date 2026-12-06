@@ -1,0 +1,417 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>セレクション・スクリーン</title>
+<style>
+  :root { --cell: 16px; --on: #4da3ff; --bg: #0d0d0f; }
+  html, body { margin: 0; background: var(--bg); color: #eee; font-family: system-ui, sans-serif; }
+  body { padding: 16px; -webkit-tap-highlight-color: transparent; overflow-x: hidden; }
+  .wrap { max-width: 680px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .lead { font-size: 12px; color: #999; line-height: 1.6; margin: 0 0 12px; }
+  #trigger {
+    display: block; width: 100%; box-sizing: border-box;
+    padding: 14px; margin: 0 0 12px; text-align: center;
+    border: 1px dashed #6a7f9c; border-radius: 8px;
+    background: #16202b; color: #cfe3ff; font-size: 15px;
+    -webkit-user-select: text; user-select: text;
+    -webkit-touch-callout: default;
+  }
+  #trigger.ready { border-style: solid; border-color: #4da3ff; color: #fff; }
+  button {
+    font: inherit; font-size: 14px; padding: 9px 12px; margin: 0 6px 6px 0;
+    background: #2b2b31; color: #fff; border: 1px solid #555;
+    border-radius: 6px; cursor: pointer;
+  }
+  button.primary { background: #2b6fcb; border-color: #5aa0ff; font-weight: 700; }
+  button.active { background: #6b3fa0; border-color: #b07bff; }
+  #stage {
+    position: relative;
+    width: calc(var(--cols) * var(--cell));
+    height: calc(var(--rows) * var(--cell));
+    margin: 14px auto 8px;
+    background: #1e1e22;
+    overflow: hidden;
+    touch-action: none;
+    will-change: transform;
+  }
+  .px {
+    position: absolute; left: 0; top: 0;
+    width: var(--cell); height: var(--cell);
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+    font-size: var(--cell); line-height: 1; white-space: pre;
+    transform-origin: 0 0;
+    user-select: text; -webkit-user-select: text;
+    will-change: opacity;
+    opacity: 0;
+  }
+  .px::selection { background-color: var(--on); color: transparent; }
+  .px.col1::selection { background-color: #ff5fa2; }
+  .px.col2::selection { background-color: #ffb84d; }
+  .px.col3::selection { background-color: #66e0c8; }
+  #hud {
+    font: 11px/1.5 ui-monospace, monospace; color: #7d7d88;
+    display: flex; flex-wrap: wrap; gap: 4px 14px;
+    border-top: 1px solid #333; padding-top: 8px;
+  }
+  #hud b { color: #9fd0ff; font-weight: 400; }
+  #warn { color: #ff9b6b; font-size: 12px; min-height: 18px; }
+  .dims { font-size: 11px; color: #888; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>セレクション・スクリーン</h1>
+  <p class="lead">
+    テキスト選択の青いハイライトそのものをピクセルにして映像を再生する実験。<br>
+    iOS はまず下の文字を<strong>長押し</strong>して選択を有効化してください。
+  </p>
+
+  <div id="trigger">ここを長押しして選択を有効化</div>
+
+  <button id="start" class="primary">選択して再生</button>
+  <button id="rearm">再選択</button>
+  <button id="loadBtn">画像/動画を読み込む</button>
+  <input type="file" id="file" accept="image/*,video/*" hidden>
+  <video id="vid" muted playsinline loop hidden></video>
+  <button id="moveBtn">全体移動 OFF</button>
+  <button id="colorBtn">カラー OFF</button>
+  <button id="offBtn">消灯: opacity</button>
+
+  <div>
+    <button class="pat active" data-pat="checker">チェッカー</button>
+    <button class="pat" data-pat="bounce">バウンス</button>
+    <button class="pat" data-pat="wave">波</button>
+    <button class="pat" data-pat="sphere">球（ディザ）</button>
+    <button class="pat" data-pat="anime">アニメ</button>
+    <button class="pat" data-pat="media">読み込んだ動画</button>
+  </div>
+
+  <div id="stage"></div>
+  <div id="warn"></div>
+  <div id="hud">
+    <span>fps <b id="fps">--</b></span>
+    <span>ranges <b id="ranges">0</b></span>
+    <span>chars <b id="chars">0</b></span>
+    <span>pixels <b id="pixels">0</b></span>
+    <span>engine <b id="engine">?</b></span>
+    <span>ios <b id="ios">-</b></span>
+    <span>長押し <b id="press">-</b></span>
+  </div>
+  <p class="dims">解像度 <span id="dims"></span></p>
+</div>
+
+<script>
+const COLS = 32, ROWS = 18;
+const BAYER = [
+  [ 0,  8,  2, 10],
+  [12,  4, 14,  6],
+  [ 3, 11,  1,  9],
+  [15,  7, 13,  5]
+];
+
+const stage = document.getElementById('stage');
+const trigger = document.getElementById('trigger');
+const warn = document.getElementById('warn');
+const spans = [];
+let bits = new Uint8Array(COLS * ROWS);
+let pattern = 'checker';
+let moveAll = false;
+let colorMode = false;
+let cell = 16;
+let offMode = 0; // 0: opacity / 1: visibility / 2: offscreen
+const layouts = [];
+
+// iOS は JS だけの選択だと選択アシスタントが起動せずハイライトを描かない。
+// ユーザー自身のロングプレスでアシスタントを起動してから範囲を差し替える。
+const IS_IOS = /^((?!Chrome|Firefox|Android|Samsung).)*AppleWebKit/i.test(navigator.userAgent)
+  && navigator.maxTouchPoints > 1;
+let assistantReady = false;
+document.getElementById('ios').textContent = IS_IOS ? 'yes' : 'no';
+document.getElementById('press').textContent = IS_IOS ? '待ち' : 'n/a';
+document.getElementById('engine').textContent =
+  /AppleWebKit/.test(navigator.userAgent) && !/Chrome/.test(navigator.userAgent)
+    ? 'WebKit' : (/Chrome/.test(navigator.userAgent) ? 'Blink' : 'other');
+
+// 読み込んだ画像/動画を 32x18 に間引くためのオフスクリーン
+let mediaEl = null;
+let mediaIsVideo = false;
+const sampler = document.createElement('canvas');
+sampler.width = COLS;
+sampler.height = ROWS;
+const sctx = sampler.getContext('2d', { willReadFrequently: true });
+
+function fit() {
+  const avail = Math.min(window.innerWidth - 32, 680);
+  cell = Math.max(6, Math.min(20, Math.floor(avail / COLS)));
+  stage.style.setProperty('--cell', cell + 'px');
+  stage.style.setProperty('--cols', COLS);
+  stage.style.setProperty('--rows', ROWS);
+  document.getElementById('dims').textContent = `${COLS} x ${ROWS} / ${cell}px`;
+
+  // Chrome の選択ハイライトは文字幅 + 直後の空白幅ぶん描かれることがある。
+  const FONT = '"Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans CJK JP", sans-serif';
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = `${cell}px ${FONT}`;
+  const charW = ctx.measureText('\u3000').width;
+  const spaceW = ctx.measureText(' ').width;
+  const sx = cell / (charW + spaceW || cell);
+
+  layouts.length = 0;
+  spans.forEach((s, i) => {
+    const x = i % COLS, y = (i / COLS) | 0;
+    const t = `translate3d(${x * cell}px, ${y * cell}px, 0) scale(${sx}, 1)`;
+    const off = `translate3d(${x * cell}px, ${y * cell - 4000}px, 0) scale(${sx}, 1)`;
+    layouts.push({ t, off });
+    s.style.transform = t;
+  });
+}
+
+function build() {
+  stage.textContent = '';
+  spans.length = 0;
+  const frag = document.createDocumentFragment();
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const s = document.createElement('span');
+      s.className = 'px';
+      s.textContent = '\u3000';
+      frag.appendChild(s);
+      spans.push(s);
+    }
+  }
+  stage.appendChild(frag);
+  fit();
+}
+
+function applyRange() {
+  const first = spans[0].firstChild;
+  const last = spans[spans.length - 1].firstChild;
+  const range = document.createRange();
+  range.setStart(first, 0);
+  range.setEnd(last, last.length);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  updateHud();
+  warn.textContent = '';
+}
+
+function arm() {
+  if (IS_IOS && !assistantReady) {
+    warn.textContent = '先に「ここを長押しして選択を有効化」を長押ししてください。';
+    return;
+  }
+  applyRange();
+}
+
+function updateHud() {
+  const sel = window.getSelection();
+  document.getElementById('ranges').textContent = sel.rangeCount;
+  document.getElementById('chars').textContent = sel.toString().length;
+  document.getElementById('pixels').textContent = spans.length;
+}
+
+document.getElementById('start').addEventListener('click', arm);
+document.getElementById('rearm').addEventListener('click', arm);
+
+function triggerSelected() {
+  const sel = window.getSelection();
+  return sel.type === 'Range' && sel.anchorNode && trigger.contains(sel.anchorNode);
+}
+
+document.addEventListener('selectionchange', () => {
+  updateHud();
+  if (IS_IOS && !assistantReady && triggerSelected()) {
+    assistantReady = true;
+    document.getElementById('press').textContent = 'ok';
+    trigger.classList.add('ready');
+    warn.textContent = '長押しを検出。ピクセル範囲に差し替えます。';
+    setTimeout(applyRange, 200);
+    return;
+  }
+  const sel = window.getSelection();
+  if (sel.rangeCount === 0) warn.textContent = '選択が消えました。再度長押しするか「再選択」を押してください。';
+});
+
+const fileInput = document.getElementById('file');
+document.getElementById('loadBtn').addEventListener('click', () => fileInput.click());
+fileInput.addEventListener('change', () => {
+  const f = fileInput.files && fileInput.files[0];
+  if (!f) return;
+  const url = URL.createObjectURL(f);
+  if (f.type.startsWith('video/')) {
+    const v = document.getElementById('vid');
+    v.src = url;
+    v.muted = true;
+    v.loop = true;
+    v.playsInline = true;
+    v.play().catch(() => {});
+    mediaEl = v;
+    mediaIsVideo = true;
+  } else {
+    const img = new Image();
+    img.onload = () => { mediaEl = img; mediaIsVideo = false; };
+    img.src = url;
+  }
+  pattern = 'media';
+  document.querySelectorAll('.pat').forEach(x => x.classList.toggle('active', x.dataset.pat === 'media'));
+});
+document.getElementById('moveBtn').addEventListener('click', e => {
+  moveAll = !moveAll;
+  e.target.textContent = '全体移動 ' + (moveAll ? 'ON' : 'OFF');
+  e.target.classList.toggle('active', moveAll);
+});
+document.getElementById('colorBtn').addEventListener('click', e => {
+  colorMode = !colorMode;
+  e.target.textContent = 'カラー ' + (colorMode ? 'ON' : 'OFF');
+  e.target.classList.toggle('active', colorMode);
+});
+const OFF_NAMES = ['opacity', 'visibility', 'offscreen'];
+document.getElementById('offBtn').addEventListener('click', e => {
+  offMode = (offMode + 1) % OFF_NAMES.length;
+  e.target.textContent = '消灯: ' + OFF_NAMES[offMode];
+  e.target.classList.toggle('active', offMode !== 0);
+});
+document.querySelectorAll('.pat').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('.pat').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    pattern = b.dataset.pat;
+  });
+});
+window.addEventListener('resize', fit);
+
+// ---------- パターン ----------
+function checker(t) {
+  for (let y = 0; y < ROWS; y++)
+    for (let x = 0; x < COLS; x++)
+      bits[y * COLS + x] = (x + y + ((t * 2) | 0)) % 2;
+}
+
+function bounce(t) {
+  bits.fill(0);
+  const bx = ((t * 0.22) % 1) * (COLS + 4) - 2;
+  const by = ROWS * 0.45 + Math.sin(t * 3.1) * ROWS * 0.28;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const d = Math.hypot(x - bx, y - by);
+      bits[y * COLS + x] = d < 2.2 ? 1 : 0;
+      if (y === ROWS - 2 && Math.abs(x - bx) < 4) bits[y * COLS + x] = 1;
+    }
+  }
+}
+
+function wave(t) {
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const v = Math.sin(x * 0.35 - t * 3) + Math.sin(y * 0.5 + t * 1.4);
+      bits[y * COLS + x] = (v + Math.sin(t * 2) * 0.6) > 0 ? 1 : 0;
+    }
+  }
+}
+
+function sphere(t) {
+  const cx = COLS / 2 + Math.sin(t * 0.6) * 5;
+  const cy = ROWS / 2 + Math.cos(t * 0.8) * 2;
+  const r = ROWS * 0.44;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const dx = (x - cx) / r, dy = (y - cy) / r;
+      const d2 = dx * dx + dy * dy;
+      let v = 0.04 + 0.03 * Math.sin(y * 0.4 + t);
+      if (d2 < 1) {
+        const z = Math.sqrt(1 - d2);
+        v = 0.12 + 0.9 * z * Math.max(0, 0.7 - dx * 0.5 - dy * 0.4) + 0.14 * (1 - z);
+      }
+      const th = (BAYER[y % 4][x % 4] + 0.5) / 16;
+      bits[y * COLS + x] = v > th ? 1 : 0;
+    }
+  }
+}
+
+function anime(t) {
+  const bx = ((t * 0.19) % 1) * (COLS + 6) - 3;
+  const by = ROWS * 0.4 + Math.sin(t * 2.6) * ROWS * 0.3;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      let v = 0.02;
+      if (y >= ROWS - 2) v = 0.55;
+      const sd = Math.hypot(x - (COLS - 6), y - 4);
+      if (sd < 3.2 + Math.sin(t) * 0.5) v = 0.95;
+      const bd = Math.hypot(x - bx, y - by);
+      if (bd < 2.4) v = 1;
+      const cloudX = (t * 1.2) % (COLS + 8) - 4;
+      if (y === 2 && x > cloudX && x < cloudX + 5) v = 0.8;
+      const th = (BAYER[y % 4][x % 4] + 0.5) / 16;
+      bits[y * COLS + x] = v > th ? 1 : 0;
+    }
+  }
+}
+
+function media() {
+  bits.fill(0);
+  if (!mediaEl) return;
+  const w = mediaIsVideo ? mediaEl.videoWidth : mediaEl.naturalWidth;
+  const h = mediaIsVideo ? mediaEl.videoHeight : mediaEl.naturalHeight;
+  if (!w || !h) return;
+  sctx.drawImage(mediaEl, 0, 0, COLS, ROWS);
+  const d = sctx.getImageData(0, 0, COLS, ROWS).data;
+  for (let y = 0; y < ROWS; y++) {
+    for (let x = 0; x < COLS; x++) {
+      const i = (y * COLS + x) * 4;
+      const lum = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+      bits[y * COLS + x] = lum > (BAYER[y % 4][x % 4] + 0.5) / 16 ? 1 : 0;
+    }
+  }
+}
+
+const patterns = { checker, bounce, wave, sphere, anime, media };
+
+// ---------- ループ ----------
+let last = performance.now(), frames = 0;
+function frame(now) {
+  patterns[pattern](now / 1000);
+  const dx = moveAll ? Math.sin(now / 700) * cell * 2 : 0;
+  stage.style.transform = `translate3d(${dx}px, 0, 0)`;
+
+  for (let i = 0; i < spans.length; i++) {
+    const s = spans[i];
+    const on = bits[i];
+    if (offMode === 0) {
+      s.style.opacity = on ? '1' : '0';
+    } else if (offMode === 1) {
+      s.style.visibility = on ? 'visible' : 'hidden';
+    } else {
+      s.style.transform = on ? layouts[i].t : layouts[i].off;
+    }
+    if (offMode !== 0 && s.style.opacity !== '1') s.style.opacity = '1';
+    if (offMode !== 1 && s.style.visibility !== 'visible') s.style.visibility = 'visible';
+    if (offMode !== 2 && s.style.transform !== layouts[i].t) s.style.transform = layouts[i].t;
+    if (colorMode) {
+      const c = ((i % COLS) + ((i / COLS) | 0)) % 4;
+      const cls = 'col' + c;
+      if (!s.classList.contains(cls)) {
+        s.classList.remove('col1', 'col2', 'col3');
+        s.classList.add(cls);
+      }
+    } else {
+      s.classList.remove('col1', 'col2', 'col3');
+    }
+  }
+
+  frames++;
+  if (now - last >= 500) {
+    document.getElementById('fps').textContent = Math.round(frames * 1000 / (now - last));
+    frames = 0; last = now;
+  }
+  requestAnimationFrame(frame);
+}
+
+build();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

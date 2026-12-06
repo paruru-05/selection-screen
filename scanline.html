@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>行の塗り方プローブ</title>
+<style>
+  html,body{margin:0;background:#0d0d0f;color:#eee;font-family:system-ui,sans-serif}
+  body{padding:16px;-webkit-tap-highlight-color:transparent}
+  h1{font-size:17px;margin:0 0 8px}
+  p{font-size:12px;color:#aaa;line-height:1.6}
+  #trigger{padding:14px;text-align:center;border:1px dashed #6a7f9c;border-radius:8px;background:#16202b;color:#cfe3ff;-webkit-user-select:text;user-select:text;-webkit-touch-callout:default}
+  button{font:inherit;font-size:12px;padding:8px 10px;margin:10px 4px 0 0;background:#2b2b31;color:#fff;border:1px solid #555;border-radius:6px}
+  button.active{background:#6b3fa0;border-color:#b07bff}
+  #stage{position:relative;width:calc(12 * 24px);height:calc(8 * 20px);margin:16px 0;background:#222;overflow:hidden}
+  .px{position:absolute;left:-100px;top:-100px;width:24px;height:20px;
+    font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic","Noto Sans CJK JP",sans-serif;
+    font-size:20px;line-height:1;white-space:pre;user-select:text;-webkit-user-select:text}
+  .px::selection{background:#4da3ff;color:transparent}
+  #log{font:12px/1.6 ui-monospace,monospace;color:#9fd0ff}
+</style>
+</head>
+<body>
+<h1>行の塗り方プローブ</h1>
+<p>長押しで選択を有効化 → 各パターンがどう見えるか。判定じゃなく見た目を教えて。</p>
+<div id="trigger">ここを長押しして選択を有効化</div>
+<div id="btns">
+  <button class="pat active" data-pat="left">左半分</button>
+  <button class="pat" data-pat="right">右半分</button>
+  <button class="pat" data-pat="center">中央1列</button>
+  <button class="pat" data-pat="row">1行だけ</button>
+  <button class="pat" data-pat="twodots">同じ行に2点</button>
+  <button class="pat" data-pat="diag">斜め</button>
+  <button class="pat" data-pat="checker">市松</button>
+</div>
+<div id="stage"></div>
+<pre id="log">長押し待ち</pre>
+<script>
+const COLS=12, ROWS=8, CW=24, CH=20;
+const stage=document.getElementById('stage'), trigger=document.getElementById('trigger'), log=document.getElementById('log');
+const spans=[];
+let pattern='left';
+for(let y=0;y<ROWS;y++)for(let x=0;x<COLS;x++){
+  const s=document.createElement('span'); s.className='px'; s.textContent='\u3000';
+  stage.appendChild(s); spans.push(s);
+}
+function on(x,y){
+  switch(pattern){
+    case 'left': return x<6;
+    case 'right': return x>=6;
+    case 'center': return x===6;
+    case 'row': return y===4;
+    case 'twodots': return y===4 && (x===2||x===9);
+    case 'diag': return x>=y;
+    case 'checker': return (x+y)%2===0;
+  }
+  return false;
+}
+function layout(){
+  for(let i=0;i<spans.length;i++){
+    const s=spans[i], x=i%COLS, y=(i/COLS)|0;
+    if(on(x,y)){s.style.left=(x*CW)+'px';s.style.top=(y*CH)+'px';}
+    else{s.style.left='-100px';s.style.top='-100px';}
+  }
+  report();
+}
+function select(){
+  const r=document.createRange();
+  r.setStart(spans[0].firstChild,0);
+  r.setEnd(spans[spans.length-1].firstChild,1);
+  const sel=getSelection(); sel.removeAllRanges(); sel.addRange(r);
+  layout();
+}
+function report(){
+  const sel=getSelection();
+  log.textContent=`rangeCount=${sel.rangeCount} rects=${sel.rangeCount?sel.getRangeAt(0).getClientRects().length:0}`;
+}
+document.addEventListener('selectionchange',()=>{
+  const sel=getSelection();
+  if(sel.type==='Range'&&sel.anchorNode&&trigger.contains(sel.anchorNode)) setTimeout(select,200);
+  report();
+});
+document.querySelectorAll('.pat').forEach(b=>b.addEventListener('click',()=>{
+  document.querySelectorAll('.pat').forEach(x=>x.classList.remove('active'));
+  b.classList.add('active'); pattern=b.dataset.pat; layout();
+}));
+</script>
+</body>
+</html>
